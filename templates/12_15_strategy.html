@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Gann Backtest</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+<link rel="stylesheet" href="{{ url_for('static', filename='spinner.css') }}">
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="p-3">
+
+<h2>📊 Gann Backtest Tool</h2>
+
+<!-- Input Form -->
+<div class="row g-2 align-items-end mb-3">
+  <div class="col-auto">
+    <label class="form-label">Stock</label>
+    <select id="stock" class="form-select">
+      <option value="">Loading...</option>
+    </select>
+  </div>
+  <div class="col-auto">
+    <label class="form-label">From</label>
+    <input type="date" id="from" class="form-control">
+  </div>
+  <div class="col-auto">
+    <label class="form-label">To</label>
+    <input type="date" id="to" class="form-control">
+  </div>
+  <div class="col-auto">
+    <label class="form-label">Strategy</label>
+    <select id="mode" class="form-select">
+      <option value="45">45° Strategy</option>
+      <option value="combo">15° + 45° Combo</option>
+      <option value="12_15_candle">12:15 candle</option>
+    </select>
+  </div>
+  <!-- 💰 Capital Input -->
+  <div class="col-auto">
+    <label class="form-label">Capital (₹)</label>
+    <input type="number" id="capital" class="form-control" value="10000" min="1000" step="500">
+  </div>
+  <div class="col-auto d-flex">
+    <button class="btn btn-primary me-2" onclick="runBacktest()">Analyze</button>
+    <button class="btn btn-success" onclick="confirmExport()">Export CSV</button>
+  </div>
+</div>
+
+<div id="spinner" class="spinner" style="display:none;"></div>
+<hr>
+
+<!-- Results Table -->
+<h4>Results</h4>
+<div class="table-responsive">
+<table class="table table-bordered table-sm" id="results-table">
+  <thead class="table-light">
+    <tr>
+      <th>Date</th><th>Open Price</th><th>Trade</th><th>Entry</th><th>Target</th><th>SL</th><th>Result</th><th>Qty</th><th>Profit (₹)</th>
+    </tr>
+  </thead>
+  <tbody></tbody>
+</table>
+</div>
+<div id="results-pagination"></div>
+
+<!-- Toggles -->
+<div class="d-flex align-items-center mb-2">
+  <div class="form-check form-switch me-4">
+    <input class="form-check-input" type="checkbox" id="equityToggle" onchange="toggleEquityChart()">
+    <label class="form-check-label" for="equityToggle">Show Equity Curve</label>
+  </div>
+  <div class="form-check form-switch">
+    <input class="form-check-input" type="checkbox" id="gannToggle" checked onchange="toggleGannTable()">
+    <label class="form-check-label" for="gannToggle">Show Gann Level Table</label>
+  </div>
+</div>
+
+<!-- Equity Curve Chart -->
+<canvas id="equityChart" height="100" style="display: none;"></canvas>
+
+<!-- Gann Levels -->
+<div id="gannTableContainer" class="mt-4">
+  <h4>Date-wise Gann Levels</h4>
+  <div class="table-responsive">
+    <table class="table table-bordered table-sm" id="gannLevelTable">
+      <thead class="table-light">
+        <tr>
+          <th>Date</th>
+          <th>Degree</th>
+          <th>Buy Level</th>
+          <th>Buy Target 1</th>
+          <th>Buy Target 2</th>
+          <th>Sell Level</th>
+          <th>Sell Target 1</th>
+          <th>Sell Target 2</th>
+          <th>Stop Loss</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+<div id="gann-pagination"></div>
+
+<!-- 🔢 Embedded Gann Calculator -->
+<!-- <div class="mt-5 text-center">
+  <h4>🧮 Gann Calculator</h4>
+  <table class="mx-auto">
+    <tr>
+      <td align="center">
+        <a href="http://www.stockmaniacs.net" target="_blank">StockManiacs.net</a><br/>
+        <iframe src="https://stockmaniacs.net/calculators/widgets/gann.html" 
+                width="950" height="600" frameborder="0" scrolling="no">
+        </iframe>
+      </td>
+    </tr>
+  </table>
+</div> -->
+
+<script>
+let equityChartInstance = null;
+let currentResultPage = 1;
+let currentGannPage = 1;
+const recordsPerPage = 10;
+let resultsData = [];
+let gannData = [];
+
+// Load stock dropdown
+fetch('/static/data/custom_stocks.json')
+  .then(r => r.json())
+  .then(data => {
+    const select = document.getElementById('stock');
+    select.innerHTML = '';
+    data.stocks.forEach(stock => {
+      const opt = document.createElement('option');
+      opt.value = stock;
+      opt.textContent = stock;
+      select.appendChild(opt);
+    });
+  })
+  .catch(err => alert('Error loading stock list!'));
+
+function runBacktest() {
+  document.getElementById('spinner').style.display = 'block';
+  const payload = {
+    stock: document.getElementById('stock').value,
+    from: document.getElementById('from').value,
+    to: document.getElementById('to').value,
+    mode: document.getElementById('mode').value,
+    capital: parseFloat(document.getElementById('capital').value || 10000) // 💰 send capital
+  };
+
+  fetch('/analyze', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload)
+  })
+  .then(res => res.json())
+  .then(data => {
+    document.getElementById('spinner').style.display = 'none';
+    if (data.error) {
+      alert(data.error);
+      return;
+    }
+
+    resultsData = data.results || [];
+    gannData = data.gann_levels || [];
+
+    renderResultsTable();
+    renderGannTable();
+    renderEquityChart(data.equity_curve);
+  })
+  .catch(err => {
+    document.getElementById('spinner').style.display = 'none';
+    console.error(err);
+    alert("Error running analysis.");
+  });
+}
+
+// ---------- Pagination Helpers ----------
+function paginateData(data, page) {
+  const start = (page - 1) * recordsPerPage;
+  return data.slice(start, start + recordsPerPage);
+}
+
+// ---------- Results Table ----------
+function renderResultsTable() {
+  const tbody = document.querySelector('#results-table tbody');
+  tbody.innerHTML = '';
+
+  const paginated = paginateData(resultsData, currentResultPage);
+
+  paginated.forEach(r => {
+    const profit = parseFloat(r["Profit (₹)"] || 0);
+    const profitClass = profit > 0 
+      ? 'text-success fw-bold' 
+      : profit < 0 
+        ? 'text-danger fw-bold' 
+        : '';
+    tbody.innerHTML += `
+      <tr>
+        <td>${r.Date}</td>
+        <td>${r.Open}</td>
+        <td>${r.Trade}</td>
+        <td>${r.Entry}</td>
+        <td>${r.Target}</td>
+        <td>${r.SL}</td>
+        <td>${r.Result}</td>
+        <td>${r.Quantity}</td>
+        <td class="${profitClass}">${r["Profit (₹)"]}</td>
+      </tr>`;
+  });
+
+  renderResultsPagination();
+}
+
+function renderResultsPagination() {
+  const totalPages = Math.ceil(resultsData.length / recordsPerPage);
+  let paginationHTML = `
+    <div class="d-flex align-items-center justify-content-between mt-2">
+      <button class="btn btn-outline-secondary btn-sm" ${currentResultPage === 1 ? 'disabled' : ''} onclick="changeResultPage(${currentResultPage - 1})">Prev</button>
+      <select class="form-select form-select-sm w-auto" onchange="changeResultPage(this.value)">
+        ${Array.from({length: totalPages}, (_, i) => `<option value="${i+1}" ${i+1 === currentResultPage ? 'selected' : ''}>Page ${i+1}</option>`).join('')}
+      </select>
+      <button class="btn btn-outline-secondary btn-sm" ${currentResultPage === totalPages ? 'disabled' : ''} onclick="changeResultPage(${currentResultPage + 1})">Next</button>
+    </div>
+  `;
+  document.querySelector('#results-pagination').innerHTML = paginationHTML;
+}
+
+function changeResultPage(page) {
+  currentResultPage = parseInt(page);
+  renderResultsTable();
+}
+
+// ----------Gann Table ----------
+function renderGannTable() {
+  const tbody = document.querySelector('#gannLevelTable tbody');
+  tbody.innerHTML = '';
+
+  const paginated = paginateData(gannData, currentGannPage);
+
+  paginated.forEach(row => {
+    tbody.innerHTML += `
+      <tr>
+        <td>${row.date}</td>
+        <td>${row.degree}</td>
+        <td>${row.buy_level}</td>
+        <td>${row.buy_t1}</td>
+        <td>${row.buy_t2}</td>
+        <td>${row.sell_level}</td>
+        <td>${row.sell_t1}</td>
+        <td>${row.sell_t2}</td>
+        <td>${row.stop_loss}</td>
+      </tr>`;
+  });
+
+  renderGannPagination();
+}
+
+function renderGannPagination() {
+  const totalPages = Math.ceil(gannData.length / recordsPerPage);
+  let paginationHTML = `
+    <div class="d-flex align-items-center justify-content-between mt-2">
+      <button class="btn btn-outline-secondary btn-sm" ${currentGannPage === 1 ? 'disabled' : ''} onclick="changeGannPage(${currentGannPage - 1})">Prev</button>
+      <select class="form-select form-select-sm w-auto" onchange="changeGannPage(this.value)">
+        ${Array.from({length: totalPages}, (_, i) => `<option value="${i+1}" ${i+1 === currentGannPage ? 'selected' : ''}>Page ${i+1}</option>`).join('')}
+      </select>
+      <button class="btn btn-outline-secondary btn-sm" ${currentGannPage === totalPages ? 'disabled' : ''} onclick="changeGannPage(${currentGannPage + 1})">Next</button>
+    </div>
+  `;
+  document.querySelector('#gann-pagination').innerHTML = paginationHTML;
+}
+
+function changeGannPage(page) {
+  currentGannPage = parseInt(page);
+  renderGannTable();
+}
+
+// ---------- Chart & Toggles ----------
+function renderEquityChart(equityData) {
+  const ctx = document.getElementById('equityChart').getContext('2d');
+  if (equityChartInstance) equityChartInstance.destroy();
+  equityChartInstance = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: equityData.map(e => e.Date),
+      datasets: [{
+        label: 'Equity Curve',
+        data: equityData.map(e => e.Equity),
+        borderColor: 'blue',
+        fill: false,
+        tension: 0.3
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: true } },
+      scales: {
+        x: { title: { display: true, text: 'Date' } },
+        y: { title: { display: true, text: 'Equity (₹)' } }
+      }
+    }
+  });
+}
+
+function toggleEquityChart() {
+  const chartCanvas = document.getElementById('equityChart');
+  chartCanvas.style.display = document.getElementById('equityToggle').checked ? 'block' : 'none';
+}
+
+function toggleGannTable() {
+  const gannDiv = document.getElementById('gannTableContainer');
+  gannDiv.style.display = document.getElementById('gannToggle').checked ? 'block' : 'none';
+}
+
+// ---------- Export CSV ----------
+function confirmExport() {
+  if (!resultsData || resultsData.length === 0) {
+    alert("No results to export. Please run analysis first.");
+    return;
+  }
+  if (confirm("Do you want to export the full backtest results as CSV?")) {
+    exportCSV();
+  }
+}
+
+function exportCSV() {
+  const headers = ["Date", "Open Price", "Trade", "Entry", "Target", "SL", "Result", "Quantity", "Profit (₹)"];
+  const rows = resultsData.map(r => [r.Date, r.Open, r.Trade, r.Entry, r.Target, r.SL, r.Result, r.Quantity, r["Profit (₹) באישור"]]);
+  const csvContent = [headers, ...rows]
+    .map(row => row.map(cell => `"${cell ?? ''}"`).join(","))
+    .join("\n");
+  const blob = new Blob([csvContent], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "backtest_results.csv";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+</script>
+
+</body>
+</html>

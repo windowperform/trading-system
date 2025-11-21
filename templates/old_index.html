@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Gann Level Analyzer</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='spinner.css') }}">
+</head>
+<body>
+  <div class="container">
+    <h2>📊 Gann Level Analyzer</h2>
+
+    <div class="form-section">
+      <label>Stock:</label>
+      <select id="stock">
+        {% for s in stocks %}
+          <option value="{{ s }}">{{ s }}</option>
+        {% endfor %}
+      </select>
+
+      <label>From:</label>
+      <input type="date" id="startDate">
+      <label>To:</label>
+      <input type="date" id="endDate">
+
+      <button id="analyzeBtn">Analyze</button>
+      <button id="exportBtn">Export CSV</button>
+      <label style="margin-left:12px; font-weight:normal;">
+        <input type="checkbox" id="toggleChart"> Show chart
+      </label>
+    </div>
+
+    <div id="spinner" class="spinner hidden"></div>
+
+    <div id="backtestSection" class="table-section hidden mt-4">
+      <h3>📅 Backtest Details</h3>
+      <table id="backtestTable" border="1" cellpadding="6">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Buy zone hit</th>
+            <th>Buy levels</th>
+            <th>Sell zone hit</th>
+            <th>Sell levels</th>
+            <th>Profit/Loss</th>
+          </tr>
+        </thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div id="result" class="table-section hidden">
+      <h3>🧮 Gann Levels</h3>
+      <table id="levelsTable">
+        <thead></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div id="chartDiv" class="hidden">
+      <h3>📈 Price Chart with Gann Levels</h3>
+      <img id="chartImg" src="" alt="Gann Chart" />
+    </div>
+  </div>
+
+  <script>
+    const analyzeBtn = document.getElementById("analyzeBtn");
+    const exportBtn = document.getElementById("exportBtn");
+    const spinner = document.getElementById("spinner");
+    const chartDiv = document.getElementById("chartDiv");
+    const resultDiv = document.getElementById("result");
+  const toggleChart = document.getElementById('toggleChart');
+
+  // store latest chart data so toggle can show it without re-fetch
+  let latestChartBase64 = null;
+
+    analyzeBtn.addEventListener("click", async () => {
+      const ticker = document.getElementById("stock").value;
+      const startDate = document.getElementById("startDate").value;
+      const endDate = document.getElementById("endDate").value;
+
+      if (!startDate || !endDate) {
+        alert("Please select both dates!");
+        return;
+      }
+
+      spinner.classList.remove("hidden");
+      chartDiv.classList.add("hidden");
+      resultDiv.classList.add("hidden");
+
+      const res = await fetch("/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ticker, startDate, endDate })
+      });
+
+      const data = await res.json();
+      spinner.classList.add("hidden");
+
+      if (data.error) {
+        alert(data.error);
+        return;
+      }
+
+      // Render backtest table if provided (show this FIRST)
+      const backtest = data.backtest || [];
+      const backtestTable = document.getElementById("backtestTable");
+      const backtestBody = backtestTable.querySelector('tbody');
+      backtestBody.innerHTML = '';
+
+      function displayVal(v){
+        if (v === null || v === undefined || v === '' ) return '-';
+        return v;
+      }
+
+      if (backtest.length > 0) {
+        backtest.forEach(row => {
+          const tr = document.createElement('tr');
+          const dateTd = document.createElement('td'); dateTd.textContent = displayVal(row.date); tr.appendChild(dateTd);
+          const buyHitTd = document.createElement('td'); buyHitTd.textContent = displayVal(row.buy_zone_hit); tr.appendChild(buyHitTd);
+          const buyLevelsTd = document.createElement('td'); buyLevelsTd.textContent = displayVal(row.buy_levels); tr.appendChild(buyLevelsTd);
+          const sellHitTd = document.createElement('td'); sellHitTd.textContent = displayVal(row.sell_zone_hit); tr.appendChild(sellHitTd);
+          const sellLevelsTd = document.createElement('td'); sellLevelsTd.textContent = displayVal(row.sell_levels); tr.appendChild(sellLevelsTd);
+          const pnlTd = document.createElement('td'); pnlTd.textContent = displayVal(row.pnl); tr.appendChild(pnlTd);
+          backtestBody.appendChild(tr);
+        });
+        document.getElementById('backtestSection').classList.remove('hidden');
+      } else {
+        document.getElementById('backtestSection').classList.add('hidden');
+      }
+
+      // Then render levels table
+      const levels = data.levels || [];
+      const table = document.getElementById("levelsTable");
+      table.innerHTML = "";
+      if (levels.length > 0) {
+        // fixed column order to ensure Date and Degree are first
+        const headers = [
+          'Date', 'Degree', 'Buy Entry', 'Sell Entry',
+          'Buy Target 1', 'Buy Target 2', 'Sell Target 1', 'Sell Target 2'
+        ];
+
+        const thead = document.createElement("thead");
+        const trHead = document.createElement("tr");
+        headers.forEach(h => {
+          const th = document.createElement("th");
+          th.textContent = h;
+          trHead.appendChild(th);
+        });
+        thead.appendChild(trHead);
+        table.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
+        levels.forEach(row => {
+          const tr = document.createElement("tr");
+          headers.forEach(h => {
+            const td = document.createElement("td");
+            // show '-' when value missing
+            td.textContent = (row[h] === null || row[h] === undefined || row[h] === '') ? '-' : row[h];
+            tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+        });
+        table.appendChild(tbody);
+        resultDiv.classList.remove("hidden");
+      } else {
+        resultDiv.classList.add("hidden");
+      }
+
+      // Finally handle chart (stored) and toggle
+      latestChartBase64 = data.chart;
+      if (toggleChart.checked && latestChartBase64) {
+        document.getElementById("chartImg").src = "data:image/png;base64," + latestChartBase64;
+        chartDiv.classList.remove("hidden");
+      } else {
+        chartDiv.classList.add("hidden");
+      }
+    });
+
+    exportBtn.addEventListener("click", () => {
+      window.location.href = "/export_csv";
+    });
+
+    // toggle handler
+    toggleChart.addEventListener('change', () => {
+      if (toggleChart.checked && latestChartBase64) {
+        document.getElementById("chartImg").src = "data:image/png;base64," + latestChartBase64;
+        chartDiv.classList.remove("hidden");
+      } else {
+        chartDiv.classList.add("hidden");
+      }
+    });
+  </script>
+</body>
+</html>

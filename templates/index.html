@@ -1,0 +1,163 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+    <h2 class="mb-4">Dashboard</h2>
+    <p class="text-success">Available Balance: {{ available_balance }}</p> <!-- call fund method to get available balance -->
+    <div class="row mb-3">
+        <div class="col-md-4">
+            <div class="card p-2">
+                <div class="fw-bold">Today's P&L</div>
+                <div id="todayPnlValue" class="fs-5 {{ 'text-success' if today_pnl >= 0 else 'text-danger' }}">₹ {{ '%.2f'|format(today_pnl) }}</div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card p-2">
+                <div class="fw-bold">Total Qty Executed (Today)</div>
+                <div id="todayQtyValue" class="fs-5">{{ today_qty }}</div>
+            </div>
+        </div>
+    </div>
+    <ul class="nav nav-tabs" id="dashboardTabs" role="tablist">
+        <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="positions-tab" data-bs-toggle="tab" data-bs-target="#positions" type="button" role="tab" aria-controls="positions" aria-selected="true">Positions</button>
+        </li>
+        <li class="nav-item" role="presentation">
+            <button class="nav-link" id="orders-tab" data-bs-toggle="tab" data-bs-target="#orders" type="button" role="tab" aria-controls="orders" aria-selected="false">Orders</button>
+        </li>
+    </ul>
+    <div class="tab-content" id="dashboardTabsContent">
+        <div class="tab-pane fade show active" id="positions" role="tabpanel" aria-labelledby="positions-tab">
+            <h4 class="mt-3">Current Day Positions</h4>
+            <div class="table-responsive">
+                <table class="table table-bordered table-sm">
+                    <thead>
+                        <tr>
+                            <th>Symbol</th>
+                            <th>Quantity</th>
+                            <th>Buy Price</th>
+                            <th>Sell Price</th>
+                            <th>Net P&L</th>
+                        </tr>
+                    </thead>
+                    <tbody id="positions-table-body">
+                        <tr><td colspan="5">No positions found for today.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <div class="tab-pane fade" id="orders" role="tabpanel" aria-labelledby="orders-tab">
+            <h4 class="mt-3">Current Day Orders</h4>
+            <div class="table-responsive">
+                <table class="table table-bordered table-sm">
+                    <thead>
+                        <tr>
+                            <th>Order ID</th>
+                            <th>Symbol</th>
+                            <th>Type</th>
+                            <th>Quantity</th>
+                            <th>Price</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="orders-table-body">
+                        <tr><td colspan="6">No orders found for today.</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.addEventListener('DOMContentLoaded', function() {
+        const dashboardTabs = new bootstrap.Tab(document.getElementById('positions-tab'));
+        dashboardTabs.show(); // Show positions tab by default
+
+        const fetchPositions = async () => {
+            try {
+                const response = await fetch('/api/positions');
+                const data = await response.json();
+                const tbody = document.getElementById('positions-table-body');
+                tbody.innerHTML = ''; // Clear existing rows
+
+                let totalQty = 0;
+                let totalPnl = 0;
+                if (data.positions && data.positions.length > 0) {
+                    data.positions.forEach(pos => {
+                        const qty = Number(pos.quantity) || 0;
+                        const pnl = Number(pos.net_pnl) || 0;
+                        totalQty += qty;
+                        totalPnl += pnl;
+                        const row = `
+                            <tr>
+                                <td>${pos.symbol}</td>
+                                <td>${qty}</td>
+                                <td>${pos.buy_price}</td>
+                                <td>${pos.sell_price}</td>
+                                <td style="color: ${pnl > 0 ? 'green' : 'red'};">${pnl.toFixed(2)}</td>
+                            </tr>
+                        `;
+                        tbody.innerHTML += row;
+                    });
+                } else {
+                    tbody.innerHTML = '<tr><td colspan="5">No positions found for today.</td></tr>';
+                }
+
+                const pnlEl = document.getElementById('todayPnlValue');
+                const qtyEl = document.getElementById('todayQtyValue');
+                if (pnlEl) {
+                    pnlEl.textContent = `₹ ${totalPnl.toFixed(2)}`;
+                    pnlEl.classList.remove('text-success','text-danger');
+                    pnlEl.classList.add(totalPnl >= 0 ? 'text-success' : 'text-danger');
+                }
+                if (qtyEl) {
+                    qtyEl.textContent = `${totalQty}`;
+                }
+            } catch (error) {
+                console.error('Error fetching positions:', error);
+                document.getElementById('positions-table-body').innerHTML = '<tr><td colspan="5">Error loading positions.</td></tr>';
+            }
+        };
+
+        const fetchOrders = async () => {
+            try {
+                const response = await fetch('/api/orders');
+                const data = await response.json();
+                const tbody = document.getElementById('orders-table-body');
+                tbody.innerHTML = ''; // Clear existing rows
+
+                if (data.orders && data.orders.length > 0) {
+                    data.orders.forEach(order => {
+                        const row = `
+                            <tr>
+                                <td>${order.order_id}</td>
+                                <td>${order.symbol}</td>
+                                <td>${order.type}</td>
+                                <td>${order.quantity}</td>
+                                <td>${order.price}</td>
+                                <td>${order.status}</td>
+                            </tr>
+                        `;
+                        tbody.innerHTML += row;
+                    });
+                } else {
+                    tbody.innerHTML = '<tr><td colspan="6">No orders found for today.</td></tr>';
+                }
+            } catch (error) {
+                console.error('Error fetching orders:', error);
+                document.getElementById('orders-table-body').innerHTML = '<tr><td colspan="6">Error loading orders.</td></tr>';
+            }
+        };
+
+        // Fetch data when tabs are shown
+        document.getElementById('positions-tab').addEventListener('shown.bs.tab', fetchPositions);
+        document.getElementById('orders-tab').addEventListener('shown.bs.tab', fetchOrders);
+
+        // Initial fetch for the default active tab (Positions)
+        fetchPositions();
+    });
+</script>
+{% endblock %}

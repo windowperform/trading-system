@@ -1,0 +1,445 @@
+{% extends "base.html" %}
+
+{% block title %}Backtest Tool{% endblock %}
+
+{% block head_extra %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+{% endblock %}
+
+{% block content %}
+<h2 class="mb-4">📊 Backtest Tool</h2>
+
+<!-- Input Form -->
+<div class="row g-2 align-items-end mb-3">
+  <div class="col-auto">
+    <label class="form-label">Stock</label>
+    <input id="stock" class="form-control" list="stocksList" placeholder="Type to search..." />
+    <datalist id="stocksList"></datalist>
+  </div>
+  <div class="col-auto">
+    <label class="form-label">From</label>
+    <input type="date" id="from" class="form-control">
+  </div>
+  <div class="col-auto">
+    <label class="form-label">To</label>
+    <input type="date" id="to" class="form-control">
+  </div>
+  <div class="col-auto">
+    <label class="form-label">Strategy</label>
+    <select id="mode" class="form-select">
+      <option value="45">45° Strategy</option>
+      <option value="combo">15° + 45° Combo</option>
+      <option value="12_15_candle">12:15 Candle</option>
+      <option value="ORB">ORB</option>
+    </select>
+  </div>
+  <!-- 💰 Capital Input -->
+  <div class="col-auto">
+    <label class="form-label">Capital (₹)</label>
+    <input type="number" id="capital" class="form-control" value="10000" min="1000" step="500">
+  </div>
+  <div class="col-auto d-flex">
+    <button class="btn btn-primary me-2" onclick="runBacktest()">Analyze</button>
+    <button class="btn btn-success" onclick="confirmExport()">Export CSV</button>
+  </div>
+</div>
+
+<div id="spinner" class="spinner" style="display:none;"></div>
+<div class="progress mt-2" id="progressContainer" style="display:none; height:20px;">
+  <div id="progressBar" class="progress-bar" role="progressbar" style="width:0%">0%</div>
+</div>
+<hr>
+
+<!-- Results Table -->
+<h4>Results</h4>
+<div class="row mb-2" id="win-loss-summary" style="display:none;">
+  <div class="col-auto">
+    <span class="badge bg-success me-2" id="wins-count">Wins: 0</span>
+    <span class="badge bg-danger me-2" id="losses-count">Losses: 0</span>
+    <span class="badge bg-primary" id="win-percent">Win %: 0%</span>
+  </div>
+</div>
+<div class="table-responsive">
+<table class="table table-bordered table-sm" id="results-table">  
+  <thead class="table-light"></thead>
+  <tbody></tbody>
+</table>
+</div>
+<div id="results-pagination"></div>
+
+
+<!-- Toggles -->
+<div class="d-flex align-items-center mb-2">
+  <div class="form-check form-switch me-4">
+    <input class="form-check-input" type="checkbox" id="equityToggle" onchange="toggleEquityChart()">
+    <label class="form-check-label" for="equityToggle">Show Equity Curve</label>
+  </div>
+  <div class="form-check form-switch" id="gannToggleContainer">
+    <input class="form-check-input" type="checkbox" id="gannToggle" checked onchange="toggleGannTable()">
+    <label class="form-check-label" for="gannToggle">Show Gann Level Table</label>
+  </div>
+</div>
+
+<!-- Equity Curve Chart -->
+<canvas id="equityChart" height="100" style="display: none;"></canvas>
+
+<!-- Gann Levels -->
+<div id="gannTableContainer" class="mt-4">
+  <h4>Date-wise Gann Levels</h4>
+  <div class="table-responsive">
+    <table class="table table-bordered table-sm" id="gannLevelTable">
+      <thead class="table-light">
+        <tr>
+          <th>Date</th>
+          <th>Degree</th>
+          <th>Buy Level</th>
+          <th>Buy Target 1</th>
+          <th>Buy Target 2</th>
+          <th>Sell Level</th>
+          <th>Sell Target 1</th>
+          <th>Sell Target 2</th>
+          <th>Stop Loss</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+<div id="gann-pagination"></div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+let equityChartInstance = null;
+let currentResultPage = 1;
+let currentGannPage = 1;
+const recordsPerPage = 10;
+let resultsData = [];
+let gannData = [];
+let progressTimer = null;
+
+// Load stock list for typeahead
+fetch('/static/data/custom_stocks.json')
+  .then(r => r.json())
+  .then(data => {
+    const list = document.getElementById('stocksList');
+    list.innerHTML = '';
+    data.stocks.forEach(stock => {
+      const opt = document.createElement('option');
+      opt.value = stock;
+      list.appendChild(opt);
+    });
+  })
+  .catch(err => alert('Error loading stock list!'));
+
+// Update Gann toggle visibility when strategy changes
+document.getElementById('mode').addEventListener('change', function() {
+  const isGannStrategy = this.value === '45' || this.value === 'combo';
+  document.getElementById('gannToggleContainer').style.display = isGannStrategy ? 'block' : 'none';
+  document.getElementById('gannTableContainer').style.display = isGannStrategy ? 'block' : 'none';
+  document.getElementById('gann-pagination').style.display = isGannStrategy ? 'block' : 'none';
+  if (!isGannStrategy) {
+    // Hide Gann table if not a Gann strategy
+    document.getElementById('gannTableContainer').style.display = 'none';
+  }
+});
+
+function runBacktest() {
+  document.getElementById('spinner').style.display = 'block';
+  const payload = {
+    stock: document.getElementById('stock').value,
+    from: document.getElementById('from').value,
+    to: document.getElementById('to').value,
+    mode: document.getElementById('mode').value,
+    capital: parseFloat(document.getElementById('capital').value || 10000)
+  };
+
+  const isGannStrategy = payload.mode === '45' || payload.mode === 'combo';
+  document.getElementById('gannToggleContainer').style.display = isGannStrategy ? 'block' : 'none';
+  document.getElementById('gannTableContainer').style.display = isGannStrategy ? 'block' : 'none';
+  document.getElementById('gann-pagination').style.display = isGannStrategy ? 'block' : 'none';
+
+  const jobId = `job_${Date.now()}`;
+  payload.job_id = jobId;
+  const pc = document.getElementById('progressContainer');
+  const pb = document.getElementById('progressBar');
+  pc.style.display = 'block';
+  pb.style.width = '0%';
+  pb.textContent = '0%';
+  progressTimer = setInterval(async () => {
+    try {
+      const r = await fetch(`/analyze_progress?job_id=${jobId}`);
+      const j = await r.json();
+      const p = parseInt(j.percent || 0);
+      pb.style.width = `${p}%`;
+      pb.textContent = `${p}%`;
+      if (p >= 100) { clearInterval(progressTimer); }
+    } catch (_) {}
+  }, 500);
+
+  fetch('/analyze', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(payload)
+  })
+  .then(res => res.json())
+  .then(data => {
+    document.getElementById('spinner').style.display = 'none';
+    pc.style.display = 'none';
+    clearInterval(progressTimer);
+    if (data.error) {
+      alert(data.error);
+      return;
+    }
+    resultsData = data.results || [];
+    gannData = data.gann_levels || [];
+    renderResultsTable(payload.mode);
+    renderGannTable();
+    renderEquityChart(data.equity_curve);
+  })
+  .catch(err => {
+    document.getElementById('spinner').style.display = 'none';
+    pc.style.display = 'none';
+    clearInterval(progressTimer);
+    console.error(err);
+    alert("Error running analysis.");
+  });
+}
+
+// ---------- Pagination Helpers ----------
+function paginateData(data, page) {
+  const start = (page - 1) * recordsPerPage;
+  return data.slice(start, start + recordsPerPage);
+}
+
+// ---------- Results Table ----------
+function renderResultsTable(mode) {
+  const thead = document.querySelector('#results-table thead');
+  const tbody = document.querySelector('#results-table tbody');
+  thead.innerHTML = '';
+  tbody.innerHTML = '';
+
+  let headers;
+  if (mode === 'ORB') {
+    headers = ['date', 'entry_time', 'exit_time', 'entry_price', 'exit_price', 'trade_type', 'orb_high', 'orb_low', 'target1', 'stop_loss', 'exit_type', 'quantity', 'pnl'];
+  } else {
+    headers = ['Date', 'Open', 'Trade', 'Entry', 'Target', 'SL', 'Result', 'Quantity', 'Profit (₹)'];
+  }
+
+  const summaryRow = document.getElementById('win-loss-summary');
+  if (resultsData && resultsData.length) {
+    let wins = 0, losses = 0;
+    resultsData.forEach(r => {
+      const p = mode === 'ORB' ? parseFloat(r.pnl || 0) : parseFloat(r['Profit (₹)'] || 0);
+      if (p > 0) wins++; else if (p < 0) losses++;
+    });
+    const total = wins + losses;
+    const pct = total ? Math.round((wins / total) * 100) : 0;
+    document.getElementById('wins-count').textContent = `Wins: ${wins}`;
+    document.getElementById('losses-count').textContent = `Losses: ${losses}`;
+    document.getElementById('win-percent').textContent = `Win %: ${pct}%`;
+    summaryRow.style.display = 'block';
+  } else {
+    summaryRow.style.display = 'none';
+  }
+
+  // Create header row
+  const headerRow = document.createElement('tr');
+  headers.forEach(h => {
+    const th = document.createElement('th');
+    th.textContent = h.replace(/_/g, ' ').replace(/\b\w/g, l => l.toUpperCase()); // Format header text
+    headerRow.appendChild(th);
+  });
+  thead.appendChild(headerRow);
+
+  const paginated = paginateData(resultsData, currentResultPage);
+
+  paginated.forEach(r => {
+    const pnlValue = mode === 'ORB' ? r.pnl : r["Profit (₹)"];
+    const profit = parseFloat(pnlValue || 0);
+    const profitClass = profit > 0 
+      ? 'text-success fw-bold' 
+      : profit < 0 
+        ? 'text-danger fw-bold' 
+        : '';
+
+    const row = document.createElement('tr');
+    headers.forEach(headerKey => {
+      const td = document.createElement('td');
+      // For ORB, the last column is 'pnl'
+      if (mode === 'ORB' && headerKey === 'pnl') {
+        td.className = profitClass;
+      } 
+      // For other strategies, it's 'Profit (₹)'
+      else if (mode !== 'ORB' && headerKey === 'Profit (₹)') {
+        td.className = profitClass;
+      }
+      td.textContent = r[headerKey] ?? '-';
+      row.appendChild(td);
+    });
+    tbody.appendChild(row);
+  });
+
+  renderResultsPagination();
+}
+
+function renderResultsPagination() {
+  const totalPages = Math.ceil(resultsData.length / recordsPerPage);
+  let paginationHTML = `
+    <div class="d-flex align-items-center justify-content-between mt-2">
+      <button class="btn btn-outline-secondary btn-sm" ${currentResultPage === 1 ? 'disabled' : ''} onclick="changeResultPage(${currentResultPage - 1})">Prev</button>
+      <select class="form-select form-select-sm w-auto" onchange="changeResultPage(this.value)">
+        ${Array.from({length: totalPages}, (_, i) => `<option value="${i+1}" ${i+1 === currentResultPage ? 'selected' : ''}>Page ${i+1}</option>`).join('')}
+      </select>
+      <button class="btn btn-outline-secondary btn-sm" ${currentResultPage === totalPages ? 'disabled' : ''} onclick="changeResultPage(${currentResultPage + 1})">Next</button>
+    </div>
+  `;
+  document.querySelector('#results-pagination').innerHTML = paginationHTML;
+}
+
+function changeResultPage(page) {
+  currentResultPage = parseInt(page);
+  renderResultsTable(document.getElementById('mode').value);
+}
+
+// ---------- Gann Table ----------
+function renderGannTable() {
+  const tbody = document.querySelector('#gannLevelTable tbody');
+  tbody.innerHTML = '';
+
+  const paginated = paginateData(gannData, currentGannPage);
+
+  paginated.forEach(row => {
+    tbody.innerHTML += `
+      <tr>
+        <td>${row.date}</td>
+        <td>${row.degree}</td>
+        <td>${row.buy_level}</td>
+        <td>${row.buy_t1}</td>
+        <td>${row.buy_t2}</td>
+        <td>${row.sell_level}</td>
+        <td>${row.sell_t1}</td>
+        <td>${row.sell_t2}</td>
+        <td>${row.stop_loss}</td>
+      </tr>`;
+  });
+
+  renderGannPagination();
+}
+
+function renderGannPagination() {
+  const totalPages = Math.ceil(gannData.length / recordsPerPage);
+  let paginationHTML = `
+    <div class="d-flex align-items-center justify-content-between mt-2">
+      <button class="btn btn-outline-secondary btn-sm" ${currentGannPage === 1 ? 'disabled' : ''} onclick="changeGannPage(${currentGannPage - 1})">Prev</button>
+      <select class="form-select form-select-sm w-auto" onchange="changeGannPage(this.value)">
+        ${Array.from({length: totalPages}, (_, i) => `<option value="${i+1}" ${i+1 === currentGannPage ? 'selected' : ''}>Page ${i+1}</option>`).join('')}
+      </select>
+      <button class="btn btn-outline-secondary btn-sm" ${currentGannPage === totalPages ? 'disabled' : ''} onclick="changeGannPage(${currentGannPage + 1})">Next</button>
+    </div>
+  `;
+  document.querySelector('#gann-pagination').innerHTML = paginationHTML;
+}
+
+function changeGannPage(page) {
+  currentGannPage = parseInt(page);
+  renderGannTable();
+}
+
+// ---------- Chart & Toggles ----------
+function renderEquityChart(equityData) {
+  const ctx = document.getElementById('equityChart').getContext('2d');
+  if (equityChartInstance) equityChartInstance.destroy();
+  equityChartInstance = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: equityData.map(e => e.Date),
+      datasets: [{
+        label: 'Equity Curve',
+        data: equityData.map(e => e.Equity),
+        borderColor: 'blue',
+        fill: false,
+        tension: 0.3
+      }]
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: true } },
+      scales: {
+        x: { title: { display: true, text: 'Date' } },
+        y: { title: { display: true, text: 'Equity (₹)' } }
+      }
+    }
+  });
+}
+
+function toggleEquityChart() {
+  const chartCanvas = document.getElementById('equityChart');
+  chartCanvas.style.display = document.getElementById('equityToggle').checked ? 'block' : 'none';
+}
+
+function toggleGannTable() {
+  const gannDiv = document.getElementById('gannTableContainer');
+  gannDiv.style.display = document.getElementById('gannToggle').checked ? 'block' : 'none';
+}
+
+// ---------- Export CSV ----------
+function confirmExport() {
+  if (!resultsData || resultsData.length === 0) {
+    alert("No results to export. Please run analysis first.");
+    return;
+  }
+  if (confirm("Do you want to export the full backtest results as CSV?")) {
+    exportCSV();
+  }
+}
+
+function exportCSV() {
+  const mode = document.getElementById('mode').value;
+  let keys;
+  if (mode === 'ORB') {
+    keys = ['date','entry_time','exit_time','entry_price','exit_price','trade_type','orb_high','orb_low','target1','stop_loss','exit_type','quantity','pnl'];
+  } else {
+    keys = ['Date','Open','Trade','Entry','Target','SL','Result','Quantity','Profit (₹)'];
+  }
+  const headerRow = keys.map(k => k.replace(/_/g,' ').replace(/\b\w/g, l => l.toUpperCase()));
+  const rows = resultsData.map(r => keys.map(k => r[k] ?? ''));
+  const csvContent = [headerRow, ...rows]
+    .map(row => row.map(cell => `"${String(cell).replace(/"/g,'""')}"`).join(","))
+    .join("\n");
+  const blob = new Blob([csvContent], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = mode === 'ORB' ? 'orb_backtest_results.csv' : 'backtest_results.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+async function runBulkBacktest() {
+  document.getElementById('spinner').style.display = 'block';
+  const payload = {
+    from: document.getElementById('from').value,
+    to: document.getElementById('to').value,
+    mode: document.getElementById('mode').value,
+    capital: parseFloat(document.getElementById('capital').value || 10000)
+  };
+  try {
+    const res = await fetch('/bulk_back_test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await res.json();
+    if (data.error) { alert(data.error); return; }
+    const tbody = document.querySelector('#bulk-summary-table tbody');
+    tbody.innerHTML = (data.summary || []).map(r => `<tr><td>${r.stock}</td><td>${r.wins}</td><td>${r.losses}</td><td>${r.win_pct}</td></tr>`).join('');
+    bulkDetails = data.details || [];
+    document.getElementById('bulk-summary').style.display = 'block';
+  } catch (e) {
+    alert('Bulk back test failed');
+  } finally {
+    document.getElementById('spinner').style.display = 'none';
+  }
+}
+
+</script>
+{% endblock %}

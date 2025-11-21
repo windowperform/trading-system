@@ -1,0 +1,303 @@
+{% extends "base.html" %}
+
+{% block title %}Screener{% endblock %}
+
+{% block content %}
+<h2 class="mb-4">Stock Screener</h2>
+
+<div class="row g-3 align-items-center mb-4">
+    <div class="col-md-4">
+        <label for="screenerSelect" class="form-label">Select Screener</label>
+        <select id="screenerSelect" class="form-select">
+            <option value="ORB" selected>ORB</option>
+            <option value="monthly_breakout">Monthly Breakout</option>
+        </select>
+    </div>
+    <div class="col-md-5">
+        <label class="form-label">Price Filter</label>
+        <div class="row g-2">
+            <div class="col-auto">
+                <select id="priceOperator" class="form-select">
+                    <option value="none">None</option>
+                    <option value="gt">Greater Than</option>
+                    <option value="lt">Less Than</option>
+                    <option value="between">Between</option>
+                </select>
+            </div>
+            <div class="col-auto">
+                <input type="number" step="0.01" id="priceValue1" class="form-control" placeholder="Price" />
+            </div>
+            <div class="col-auto" id="priceValue2Wrap" style="display:none;">
+                <input type="number" step="0.01" id="priceValue2" class="form-control" placeholder="and Price" />
+            </div>
+        </div>
+    </div>
+    <div class="col-md-2">
+        <label class="form-label">Min Volume (shares)</label>
+        <input type="number" id="minVolume" class="form-control" value="200000" min="0" step="1000" />
+    </div>
+    <div class="col-md-1 d-flex align-items-end">
+        <div class="w-100">
+            <div class="form-check form-switch mb-2">
+                <input class="form-check-input" type="checkbox" id="liveToggle">
+                <label class="form-check-label" for="liveToggle">Live</label>
+            </div>
+            <button id="runScreenerBtn" class="btn btn-primary w-100">Run</button>
+        </div>
+    </div>
+</div>
+
+<div id="spinner" class="spinner-border text-primary" role="status" style="display: none;">
+    <span class="visually-hidden">Loading...</span>
+</div>
+
+<div id="results-container" class="mt-4" style="display: none;">
+    <h4>Results</h4>
+    <div class="table-responsive">
+        <table class="table table-bordered table-hover table-sm">
+            <thead id="screener-results-head">
+                <tr>
+                    <th>Symbol</th>
+                    <th>LTP</th>
+                    <th>Change</th>
+                    <th>% Change</th>
+                </tr>
+            </thead>
+            <tbody id="screener-results-body">
+                <!-- Results will be populated here -->
+            </tbody>
+        </table>
+    </div>
+    <div id="pagination" class="d-flex align-items-center gap-2" style="display: none;">
+        <button id="prevPage" class="btn btn-sm btn-outline-secondary">Prev</button>
+        <span id="pageInfo" class="mx-2"></span>
+        <button id="nextPage" class="btn btn-sm btn-outline-secondary">Next</button>
+        <select id="pageSizeSelect" class="form-select form-select-sm" style="width:auto;">
+            <option value="10">10</option>
+            <option value="20" selected>20</option>
+            <option value="50">50</option>
+        </select>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+    const runBtn = document.getElementById('runScreenerBtn');
+    const screenerSelect = document.getElementById('screenerSelect');
+    const spinner = document.getElementById('spinner');
+    const resultsContainer = document.getElementById('results-container');
+    const resultsBody = document.getElementById('screener-results-body');
+    const resultsHead = document.getElementById('screener-results-head');
+    const liveToggle = document.getElementById('liveToggle');
+    const priceOperator = document.getElementById('priceOperator');
+    const priceValue1 = document.getElementById('priceValue1');
+    const priceValue2 = document.getElementById('priceValue2');
+    const priceValue2Wrap = document.getElementById('priceValue2Wrap');
+    const seenBreakouts = new Set();
+    const pagination = document.getElementById('pagination');
+    const prevPageBtn = document.getElementById('prevPage');
+    const nextPageBtn = document.getElementById('nextPage');
+    const pageInfo = document.getElementById('pageInfo');
+    const pageSizeSelect = document.getElementById('pageSizeSelect');
+    const minVolumeInput = document.getElementById('minVolume');
+    let initialized = false;
+    let pollTimer = null;
+    let allBreakouts = [];
+    let currentPage = 1;
+    let pageSize = parseInt(pageSizeSelect.value, 10);
+
+    function setHeadersFor(mode) {
+        if (mode === 'ORB') {
+            resultsHead.innerHTML = '<tr><th>Symbol</th><th>Breakout</th><th>Time</th><th>LTP</th><th>Volume</th></tr>';
+        } else {
+            resultsHead.innerHTML = '<tr><th>Symbol</th><th>LTP</th><th>Change</th><th>% Change</th></tr>';
+        }
+    }
+
+    priceOperator.addEventListener('change', () => {
+        const op = priceOperator.value;
+        priceValue2Wrap.style.display = op === 'between' ? '' : 'none';
+        if (screenerSelect.value === 'ORB') renderPage();
+    });
+    priceValue1.addEventListener('input', () => { if (screenerSelect.value === 'ORB') renderPage(); });
+    priceValue2.addEventListener('input', () => { if (screenerSelect.value === 'ORB') renderPage(); });
+
+    function timeToMinutes(t) {
+        try {
+            const parts = (t || '').split(':');
+            const h = parseInt(parts[0], 10);
+            const m = parseInt(parts[1], 10);
+            if (Number.isNaN(h) || Number.isNaN(m)) return -1;
+            return h * 60 + m;
+        } catch (_) {
+            return -1;
+        }
+    }
+
+    function passesPriceFilter(s) {
+        const op = priceOperator.value;
+        const v1 = parseFloat(priceValue1.value);
+        const v2 = parseFloat(priceValue2.value);
+        const p = parseFloat(s.ltp);
+        if (op === 'none') return true;
+        if (Number.isNaN(p) || Number.isNaN(v1)) return false;
+        if (op === 'gt') return p > v1;
+        if (op === 'lt') return p < v1;
+        if (op === 'between') {
+            if (Number.isNaN(v2)) return false;
+            const low = Math.min(v1, v2);
+            const high = Math.max(v1, v2);
+            return p >= low && p <= high;
+        }
+        return true;
+    }
+
+    function insertRowOrdered(rowHtml, timeStr) {
+        const newMin = timeToMinutes(timeStr);
+        if (newMin < 0 || resultsBody.rows.length === 0) {
+            resultsBody.insertAdjacentHTML('afterbegin', rowHtml);
+            return;
+        }
+        const rows = Array.from(resultsBody.rows);
+        for (let i = 0; i < rows.length; i++) {
+            const tCell = rows[i].cells[2];
+            const tStr = tCell ? tCell.textContent.trim() : '';
+            const curMin = timeToMinutes(tStr);
+            if (curMin < newMin) {
+                rows[i].insertAdjacentHTML('beforebegin', rowHtml);
+                return;
+            }
+        }
+        resultsBody.insertAdjacentHTML('beforeend', rowHtml);
+    }
+
+    function showErrorMessage(msg, cols) {
+        const c = cols || (screenerSelect.value === 'ORB' ? 5 : 4);
+        resultsBody.innerHTML = `<tr><td colspan="${c}" class="text-center text-danger">${msg}</td></tr>`;
+    }
+
+    function renderPage() {
+        if (screenerSelect.value !== 'ORB') {
+            pagination.style.display = 'none';
+            return;
+        }
+        const filtered = allBreakouts.filter(passesPriceFilter).sort((a,b) => timeToMinutes(b.time) - timeToMinutes(a.time));
+        const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+        if (currentPage > totalPages) currentPage = totalPages;
+        const start = (currentPage - 1) * pageSize;
+        const pageItems = filtered.slice(start, start + pageSize);
+        resultsBody.innerHTML = pageItems.map(s => `<tr><td>${s.symbol}</td><td>${s.type}</td><td>${s.time}</td><td>${s.ltp}</td><td>${s.volume}</td></tr>`).join('');
+        pageInfo.textContent = `Page ${currentPage} / ${totalPages}`;
+        prevPageBtn.disabled = currentPage <= 1;
+        nextPageBtn.disabled = currentPage >= totalPages;
+        pagination.style.display = filtered.length > 0 ? '' : 'none';
+    }
+
+    async function runOnce() {
+        const selectedScreener = screenerSelect.value;
+        const live = !!liveToggle.checked;
+        spinner.style.display = 'block';
+        if (!initialized) {
+            setHeadersFor(selectedScreener);
+            resultsContainer.style.display = 'block';
+            initialized = true;
+        }
+        if (!(selectedScreener === 'ORB' && live)) {
+            resultsBody.innerHTML = '';
+            seenBreakouts.clear();
+            allBreakouts = [];
+            currentPage = 1;
+            pagination.style.display = 'none';
+        }
+        try {
+            const response = await fetch('/api/run_screener', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ screener: selectedScreener, live, min_volume: parseInt(minVolumeInput.value || '0', 10) })
+            });
+            if (!response.ok) {
+                console.error('Screener request failed:', response.status, response.statusText);
+                showErrorMessage('Failed to run screener. Try again.', selectedScreener === 'ORB' ? 5 : 4);
+                return;
+            }
+            const data = await response.json();
+            if (data.error) {
+                showErrorMessage('Error: ' + data.error, selectedScreener === 'ORB' ? 5 : 4);
+            } else if (data.stocks && data.stocks.length > 0) {
+                if (selectedScreener === 'ORB') {
+                    if (live) {
+                        const items = data.stocks.sort((a,b) => timeToMinutes(a.time) - timeToMinutes(b.time));
+                        items.forEach(s => {
+                            const key = `${s.symbol}|${s.type}|${s.time}`;
+                            if (!seenBreakouts.has(key)) {
+                                seenBreakouts.add(key);
+                                allBreakouts.push(s);
+                            }
+                        });
+                        renderPage();
+                    } else {
+                        allBreakouts = data.stocks;
+                        seenBreakouts.clear();
+                        allBreakouts.forEach(s => seenBreakouts.add(`${s.symbol}|${s.type}|${s.time}`));
+                        currentPage = 1;
+                        renderPage();
+                    }
+                } else {
+                    const items = data.stocks.filter(passesPriceFilter);
+                    resultsBody.innerHTML = items.map(stock => {
+                        const ltpNum = Number(stock.ltp);
+                        const chNum = Number(stock.change);
+                        const chPctNum = Number(stock.change_percent);
+                        const changeClass = chNum >= 0 ? 'text-success' : 'text-danger';
+                        const ltpStr = Number.isFinite(ltpNum) ? ltpNum.toFixed(2) : (stock.ltp ?? '-');
+                        const chStr = Number.isFinite(chNum) ? chNum.toFixed(2) : (stock.change ?? '-');
+                        const chPctStr = Number.isFinite(chPctNum) ? chPctNum.toFixed(2) + '%' : ((stock.change_percent ?? '-') + (typeof stock.change_percent === 'number' ? '%' : ''));
+                        return `<tr><td>${stock.symbol}</td><td>${ltpStr}</td><td class="${changeClass}">${chStr}</td><td class="${changeClass}">${chPctStr}</td></tr>`;
+                    }).join('');
+                    pagination.style.display = 'none';
+                }
+            } else {
+                if (!(selectedScreener === 'ORB' && live)) {
+                    const cols = selectedScreener === 'ORB' ? 5 : 4;
+                    resultsBody.innerHTML = `<tr><td colspan="${cols}" class="text-center">No stocks found for this screener.</td></tr>`;
+                    pagination.style.display = 'none';
+                }
+            }
+        } catch (error) {
+            console.error('Failed to run screener:', error);
+            showErrorMessage('An unexpected error occurred. Please try again.', selectedScreener === 'ORB' ? 5 : 4);
+        } finally {
+            spinner.style.display = 'none';
+            resultsContainer.style.display = 'block';
+        }
+    }
+
+    pageSizeSelect.addEventListener('change', () => {
+        pageSize = parseInt(pageSizeSelect.value, 10);
+        currentPage = 1;
+        renderPage();
+    });
+    prevPageBtn.addEventListener('click', () => {
+        if (currentPage > 1) {
+            currentPage--;
+            renderPage();
+        }
+    });
+    nextPageBtn.addEventListener('click', () => {
+        currentPage++;
+        renderPage();
+    });
+
+    runBtn.addEventListener('click', async () => {
+        clearInterval(pollTimer);
+        initialized = false;
+        await runOnce();
+        if (screenerSelect.value === 'ORB' && liveToggle.checked) {
+            pollTimer = setInterval(runOnce, 15000);
+        }
+    });
+});
+</script>
+{% endblock %}

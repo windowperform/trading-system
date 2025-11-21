@@ -1,0 +1,134 @@
+[
+  {
+    "timestamp": "2025-11-19 10:34:22",
+    "strategy": "ORB",
+    "symbol": "NETWEB",
+    "mode": "paper",
+    "capital": 10000,
+    "status": "started",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-19 14:21:52",
+    "strategy": "ORB",
+    "symbol": "MANORAMA",
+    "mode": "paper",
+    "capital": 10000,
+    "status": "started",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-19 14:39:47",
+    "strategy": "ORB",
+    "symbol": "TIINDIA",
+    "mode": "paper",
+    "capital": 100000,
+    "status": "started",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-19 14:58:05",
+    "strategy": "ORB",
+    "symbol": "NETWEB",
+    "mode": "paper",
+    "capital": "10000",
+    "status": "started",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-19 14:58:05",
+    "strategy": "ORB",
+    "symbol": "TIINDIA",
+    "mode": "paper",
+    "capital": "100000",
+    "status": "started",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-19 17:58:27",
+    "strategy": "ORB",
+    "symbol": "MANORAMA",
+    "mode": "paper",
+    "capital": "10000",
+    "status": "started",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-21 11:20:22",
+    "strategy": "ORB",
+    "symbol": "TIINDIA",
+    "mode": "paper",
+    "capital": "100000",
+    "status": "stopped",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-21 11:20:32",
+    "strategy": "ORB",
+    "symbol": "MANORAMA",
+    "mode": "paper",
+    "capital": "10000",
+    "status": "stopped",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-21 11:21:02",
+    "strategy": "ORB",
+    "symbol": "NETWEB",
+    "mode": "paper",
+    "capital": "10000",
+    "status": "stopped",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-21 11:21:17",
+    "strategy": "ORB",
+    "symbol": "NETWEB",
+    "mode": "paper",
+    "capital": 10000,
+    "status": "started",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-21 11:21:25",
+    "strategy": "12",
+    "symbol": "15",
+    "mode": "candle",
+    "capital": 10000,
+    "status": "started",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  },
+  {
+    "timestamp": "2025-11-21 11:21:46",
+    "strategy": "12",
+    "symbol": "15",
+    "mode": "candle",
+    "capital": 10000,
+    "status": "stopped",
+    "pnl": null,
+    "order_id": null,
+    "qty": null
+  }
+]

@@ -1,0 +1,159 @@
+import yfinance as yf
+import pandas as pd
+import json
+import os
+from datetime import datetime, timedelta, time
+import pytz
+
+def get_5min_candles(symbol: str, start_date: str, end_date: str):
+    """
+    Fetches 5-minute candle data for the given stock symbol between given dates.
+    - Splits date range into 30-day chunks (yfinance limit)
+    - Converts timestamps to Asia/Kolkata (IST)
+    - Ensures market hours (09:15–15:30)
+    - Merges and saves data to JSON
+    Output datetime format: dd-MMM-yyyy HH:MM
+    """
+    print(f"📊 Fetching 5m data for {symbol} ({start_date} → {end_date})...")
+
+    try:
+        start_dt = pd.to_datetime(start_date)
+        end_dt = pd.to_datetime(end_date)
+
+        # yfinance intraday max = 60 days, use smaller chunks (e.g., 30 days for safety)
+        delta = timedelta(days=30)
+        all_chunks = []
+        current_start = start_dt
+
+        while current_start < end_dt:
+            current_end = min(current_start + delta, end_dt)
+            print(f"⏳ Fetching chunk: {current_start.date()} → {current_end.date()}")
+
+            df = yf.download(
+                tickers=symbol,
+                interval="5m",
+                start=current_start,
+                end=current_end,
+                progress=False,
+                auto_adjust=False
+            )
+
+            if df.empty:
+                print(f"⚠️ No data returned for chunk {current_start.date()} → {current_end.date()}")
+            else:
+                # Flatten columns if MultiIndex
+                if isinstance(df.columns, pd.MultiIndex):
+                    df.columns = [' '.join([str(c) for c in col if c and str(c) != '']).strip() for col in df.columns]
+
+                # Convert index to IST
+                if not isinstance(df.index, pd.DatetimeIndex):
+                    df.index = pd.to_datetime(df.index)
+                if df.index.tz is None:
+                    df.index = df.index.tz_localize("UTC").tz_convert("Asia/Kolkata")
+                else:
+                    df.index = df.index.tz_convert("Asia/Kolkata")
+
+                all_chunks.append(df)
+
+            current_start = current_end + timedelta(days=1)
+
+        # Merge all chunks
+        if not all_chunks:
+            print("⚠️ No data collected in all chunks.")
+            return {
+                "symbol": symbol,
+                "interval": "5m",
+                "total_records": 0,
+                "data": []
+            }
+
+        df_all = pd.concat(all_chunks)
+        df_all = df_all[~df_all.index.duplicated(keep='first')].sort_index()
+
+        # Reset index
+        df_all = df_all.reset_index()
+        datetime_col = df_all.columns[0]
+
+        # Map OHLCV
+        col_map = {}
+        cols = [str(c) for c in df_all.columns]
+        for c in cols:
+            lc = c.lower()
+            if 'open' in lc and 'open' not in col_map:
+                col_map['open'] = c
+            elif 'high' in lc and 'high' not in col_map:
+                col_map['high'] = c
+            elif 'low' in lc and 'low' not in col_map:
+                col_map['low'] = c
+            elif 'close' in lc and 'close' not in col_map:
+                col_map['close'] = c
+            elif 'volume' in lc and 'volume' not in col_map:
+                col_map['volume'] = c
+
+        market_start = time(9, 15)
+        market_end = time(15, 30)
+        rows = []
+
+        for _, row in df_all.iterrows():
+            dt = pd.to_datetime(row[datetime_col])
+            dt_time = dt.time()
+            if not (market_start <= dt_time <= market_end):
+                continue
+
+            o = row.get(col_map['open'], None)
+            h = row.get(col_map['high'], None)
+            l = row.get(col_map['low'], None)
+            c = row.get(col_map['close'], None)
+            v = row.get(col_map['volume'], 0)
+
+            if pd.isna(o) or pd.isna(h) or pd.isna(l) or pd.isna(c):
+                continue
+
+            dt_str = dt.strftime("%d-%b-%Y %H:%M")
+
+            rows.append({
+                "datetime": dt_str,
+                "open": round(float(o), 2),
+                "high": round(float(h), 2),
+                "low": round(float(l), 2),
+                "close": round(float(c), 2),
+                "volume": int(v) if not pd.isna(v) else 0
+            })
+
+        result = {
+            "symbol": symbol,
+            "interval": "5m",
+            "start_date": start_date,
+            "end_date": end_date,
+            "total_records": len(rows),
+            "data": rows
+        }
+
+        # Save to file
+        out_dir = os.path.join(os.getcwd(), "data")
+        os.makedirs(out_dir, exist_ok=True)
+        file_name = f"{symbol.replace('.', '_')}_5m_{start_date}_to_{end_date}.json"
+        file_path = os.path.join(out_dir, file_name)
+        with open(file_path, "w", encoding="utf-8") as f:
+            json.dump(result, f, indent=4)
+
+        print(f"✅ Saved {len(rows)} rows to {file_path}")
+        return result
+
+    except Exception as e:
+        print(f"❌ Error fetching data: {e}")
+        err_res = {
+            "symbol": symbol,
+            "interval": "5m",
+            "start_date": start_date,
+            "end_date": end_date,
+            "error": str(e),
+            "data": []
+        }
+        return err_res
+
+
+# Example usage
+if __name__ == "__main__":
+    res = get_5min_candles("NETWEB.NS", "2025-04-01", "2025-10-29")
+    print(f"Fetched {res['total_records']} candles.")

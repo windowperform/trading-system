@@ -1,0 +1,9 @@
+[
+  {
+    "strategy": "ORB",
+    "symbol": "NETWEB",
+    "capital": "10000",
+    "mode": "paper",
+    "status": "Running"
+  }
+]

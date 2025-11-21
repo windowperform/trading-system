@@ -1,0 +1,279 @@
+{% extends "base.html" %}
+
+{% block title %}Deploy Strategy{% endblock %}
+
+{% block head_extra %}
+<style>
+  .card { border-radius: 20px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+  .filter-btn.active { background-color: #0d6efd; color: white; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="card p-4">
+  <h3 class="mb-3 text-center">🚀 Deploy Strategy</h3>
+  <div class="row g-3">
+    <div class="col-md-3">
+      <label>Strategy</label>
+      <select id="strategy" class="form-select">
+        <option value="">Select Strategy</option>
+        <option value="45">45° Strategy</option>
+        <option value="combo">15° + 45° Combo</option>
+        <option value="12_15_candle">12:15 Candle</option>
+        <option value="ORB">ORB (Open Range Breakout)</option>
+      </select>
+    </div>
+    <div class="col-md-3">
+      <label>Symbol</label>
+      <input id="symbol" class="form-control" list="symbolsList" placeholder="Type to search..." />
+      <datalist id="symbolsList">
+        {% for stock in stocks %}
+          <option value="{{ stock['SYMBOL'] }}"></option>
+        {% endfor %}
+      </datalist>
+    </div>
+    <div class="col-md-2">
+      <label>Capital</label>
+      <input type="number" id="capital" class="form-control" value="10000" placeholder="Capital">
+    </div>
+    <div class="col-md-2">
+      <label>Mode</label>
+      <select id="tradeMode" class="form-select">
+        <option value="paper">Paper Trade</option>
+        <option value="real">Real Trade</option>
+      </select>
+    </div>
+    <div class="col-md-2" id="tokenField" style="display:none;">
+      <label>Dhan Token</label>
+      <input type="text" id="dhan_token" class="form-control" placeholder="Dhan API Token">
+    </div>
+  </div>
+
+  <div class="text-center mt-4">
+    <button class="btn btn-primary" id="saveBtn">💾 Save</button>
+  </div>
+</div>
+
+<div class="card mt-4 p-3">
+  <div class="d-flex justify-content-between align-items-center">
+    <h5>Saved Strategies</h5>
+  </div>
+
+  <table class="table table-striped mt-3">
+    <thead>
+      <tr>
+        <th>Strategy</th>
+        <th>Symbol</th>
+        <th>Capital</th>
+        <th>Mode</th>
+        <th>Status</th>
+        <th>Actions</th>
+      </tr>
+    </thead>
+    <tbody id="savedTable"></tbody>
+  </table>
+</div>
+
+<div class="card mt-4 p-3">
+  <div class="d-flex justify-content-between align-items-center">
+    <h5>Live Trades</h5>
+  </div>
+  <table class="table table-striped mt-3">
+    <thead>
+      <tr>
+        <th>Strategy</th>
+        <th>Symbol</th>
+        <th>Mode</th>
+        <th>Direction</th>
+        <th>Entry</th>
+        <th>Target</th>
+        <th>Stop</th>
+        <th>Qty</th>
+        <th>Entry Time</th>
+      </tr>
+    </thead>
+    <tbody id="liveTrades"></tbody>
+  </table>
+  <div class="text-muted">Trades auto-close by 15:15 IST</div>
+  </div>
+
+<div class="card mt-4 p-3">
+  <div class="d-flex justify-content-between align-items-center">
+    <h5>Trade Logs</h5>
+    <button class="btn btn-sm btn-outline-secondary" onclick="loadTradeLogs()">Refresh</button>
+  </div>
+  <div class="table-responsive mt-3">
+    <table class="table table-striped">
+      <thead>
+        <tr>
+          <th>Time</th>
+          <th>Strategy</th>
+          <th>Symbol</th>
+          <th>Mode</th>
+          <th>Status</th>
+          <th>P&L</th>
+          <th>Qty</th>
+          <th>Order ID</th>
+        </tr>
+      </thead>
+      <tbody id="logsTable"></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const tradeMode = document.getElementById('tradeMode');
+  const tokenField = document.getElementById('tokenField');
+  tradeMode.addEventListener('change', () => {
+    tokenField.style.display = tradeMode.value === 'real' ? 'block' : 'none';
+  });
+
+  async function loadSavedStrategies() {
+    const savedRes = await fetch('/saved_strategies');
+    const saved = await savedRes.json();
+    const table = document.getElementById('savedTable');
+    table.innerHTML = saved.map(s => {
+      const key = `${s.strategy}_${s.symbol}_${s.mode}`;
+      const status = s.status || 'Stopped';
+      const isRunning = status === 'Running';
+      const startLabel = isRunning ? 'Running' : 'Start';
+      const startDisabled = isRunning ? 'disabled' : '';
+      return `
+        <tr>
+          <td>${s.strategy}</td>
+          <td>${s.symbol}</td>
+          <td>${s.capital}</td>
+          <td>${s.mode}</td>
+          <td class="text-${isRunning ? 'success' : 'secondary'}">${status}</td>
+          <td>
+            <button class="btn btn-success btn-sm" data-action="start" data-key="${key}" data-capital="${s.capital}" ${startDisabled}>${startLabel}</button>
+            <button class="btn btn-warning btn-sm" data-action="stop" data-key="${key}">Stop</button>
+            <button class="btn btn-outline-danger btn-sm" data-action="delete" data-key="${key}">Delete</button>
+          </td>
+        </tr>`;
+    }).join('');
+
+    table.querySelectorAll('button').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        const action = btn.getAttribute('data-action');
+        const [strategy, symbol, mode] = btn.getAttribute('data-key').split('_');
+        if (action === 'start') {
+          const res = await fetch('/start_strategy', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ strategy, symbol, capital: Number(btn.getAttribute('data-capital') || 0), mode })
+          });
+          const data = await res.json();
+          if (data.success) {
+            btn.textContent = 'Running';
+            btn.setAttribute('disabled', 'disabled');
+            loadSavedStrategies();
+          } else {
+            alert(data.message || 'Failed to start');
+          }
+        } else if (action === 'stop') {
+          if (!confirm('Are you sure you want to stop this strategy?')) return;
+          const res = await fetch('/stop_strategy', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ strategy, symbol, mode })
+          });
+          const data = await res.json();
+          if (data.success) {
+            const row = btn.closest('tr');
+            const statusCell = row.querySelector('td:nth-child(5)');
+            statusCell.textContent = 'Stopped';
+            statusCell.classList.remove('text-success');
+            statusCell.classList.add('text-secondary');
+            const startBtn = row.querySelector('[data-action="start"]');
+            if (startBtn) {
+              startBtn.textContent = 'Start';
+              startBtn.removeAttribute('disabled');
+            }
+            loadSavedStrategies();
+          } else {
+            alert(data.message || 'Failed to stop');
+          }
+        } else if (action === 'delete') {
+          if (!confirm('Delete this saved strategy?')) return;
+          const res = await fetch('/delete_strategy', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ strategy, symbol, mode })
+          });
+          const data = await res.json();
+          if (data.success) {
+            loadSavedStrategies();
+          } else {
+            alert(data.message || 'Failed to delete');
+          }
+        }
+      });
+    });
+  }
+
+  async function loadLiveTrades() {
+    const res = await fetch('/live_trades');
+    const data = await res.json();
+    const tbody = document.getElementById('liveTrades');
+    tbody.innerHTML = data.map(t => `
+      <tr>
+        <td>${t.strategy}</td>
+        <td>${t.symbol}</td>
+        <td>${t.mode}</td>
+        <td>${t.direction}</td>
+        <td>${Number(t.entry_price).toFixed(2)}</td>
+        <td>${Number(t.target).toFixed(2)}</td>
+        <td>${Number(t.stop).toFixed(2)}</td>
+        <td>${t.qty ?? '-'}</td>
+        <td>${t.entry_time}</td>
+      </tr>
+    `).join('');
+  }
+
+  async function loadTradeLogs() {
+    const res = await fetch('/trade_logs');
+    const logs = await res.json();
+    const table = document.getElementById('logsTable');
+    if (!table) return;
+    table.innerHTML = logs.slice(-100).map(l => `
+      <tr>
+        <td>${l.timestamp}</td>
+        <td>${l.strategy}</td>
+        <td>${l.symbol}</td>
+        <td>${l.mode}</td>
+        <td>${l.status}</td>
+        <td>${l.pnl ?? '-'}</td>
+        <td>${l.qty ?? '-'}</td>
+        <td>${l.order_id ?? '-'}</td>
+      </tr>
+    `).join('');
+  }
+
+  document.getElementById('saveBtn').addEventListener('click', async () => {
+    const strategy = document.getElementById('strategy').value;
+    const symbol = document.getElementById('symbol').value;
+    const capital = document.getElementById('capital').value;
+    const mode = tradeMode.value;
+    if (!strategy || !symbol || !capital) return alert('Please fill all fields.');
+    const res = await fetch('/save_strategy', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ strategy, symbol, capital, mode })
+    });
+    const data = await res.json();
+    alert(data.message || 'Saved');
+    loadSavedStrategies();
+  });
+
+  // Ensure any saved strategies marked Running are started server-side
+  fetch('/start_saved_running', { method: 'POST' }).catch(()=>{});
+  loadSavedStrategies();
+  loadLiveTrades();
+  loadTradeLogs();
+  setInterval(loadLiveTrades, 10000);
+  setInterval(loadTradeLogs, 15000);
+</script>
+{% endblock %}

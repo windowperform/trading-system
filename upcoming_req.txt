@@ -1,0 +1,20 @@
+        # Use .item() for robust scalar extraction from Series
+        open_price = float(row['Open'].item() if hasattr(row['Open'], "item") else row['Open'])
+        high = float(row['High'].item() if hasattr(row['High'], "item") else row['High'])
+        low = float(row['Low'].item() if hasattr(row['Low'], "item") else row['Low'])
+        close = float(row['Close'].item() if hasattr(row['Close'], "item") else row['Close'])
+
+--------------------------------------------------------------------------------------------------        
+Buy and sell order triggering in same day needs to be tracked in back test result
+
+Stop loss needs to be check
+
+captial gaining to show in table and chart (Example 10k is the capital)
+---------------------------------------------------------------------------------------------
+First target to be set as 0.618, Second target is normal target 1
+------------------------------------------------------------------------------------------------------
+
+gann death zone
+
+
+
